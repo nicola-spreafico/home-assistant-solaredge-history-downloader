@@ -11,10 +11,6 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.components.utility_meter.const import (
-    ATTR_VALUE,
-    SERVICE_CALIBRATE_METER,
-)
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
@@ -48,11 +44,15 @@ from .history import (
     standard_statistic_rows,
     validate_granularity_for_meter,
 )
-from .meter import TargetMeter, resolve_target_meter
+from .meter import SERVICE_CALIBRATE, TargetMeter, resolve_target_meter
 from .recorder import async_replace_history
 from .solaredge_api import SolarEdgeDataError, SolarEdgeHistoryDownloader
 
 _LOGGER = logging.getLogger(__name__)
+
+# Field of the utility meter "calibrate" action. Defined here because Home
+# Assistant removed the constant from utility_meter.const.
+ATTR_VALUE = "value"
 
 SERVICE_SCHEMA = vol.Schema(
     {
@@ -143,7 +143,7 @@ async def async_update_history(
             calibrated_value = format(points[-1].state, "f")
             await hass.services.async_call(
                 target.calibrate_domain,
-                SERVICE_CALIBRATE_METER,
+                SERVICE_CALIBRATE,
                 {
                     ATTR_ENTITY_ID: entity_id,
                     ATTR_VALUE: calibrated_value,
