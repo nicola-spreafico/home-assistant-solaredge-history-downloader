@@ -4,17 +4,11 @@ update_history:
     Downloads the complete SolarEdge production history and permanently replaces
     raw states and statistics for one energy sensor, typically a utility meter.
   fields:
-    api_key:
-      name: API key
-      description: SolarEdge Monitoring API key. Overrides the integration YAML default.
-      required: false
-      selector:
-        text:
-          type: password
     site_id:
       name: Site ID
-      description: Numeric site ID accessible by the API key.
-      required: true
+      description: >-
+        Configured SolarEdge site. Needed only when several sites are configured.
+      required: false
       selector:
         number:
           min: 1
@@ -76,17 +70,11 @@ inspect_history:
     Downloads SolarEdge history from an explicit date and returns the available
     range without modifying Home Assistant states or recorder data.
   fields:
-    api_key:
-      name: API key
-      description: SolarEdge Monitoring API key. Overrides the integration YAML default.
-      required: false
-      selector:
-        text:
-          type: password
     site_id:
       name: Site ID
-      description: Numeric site ID accessible by the API key.
-      required: true
+      description: >-
+        Configured SolarEdge site. Needed only when several sites are configured.
+      required: false
       selector:
         number:
           min: 1

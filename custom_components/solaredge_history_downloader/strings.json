@@ -1,16 +1,77 @@
 {
+  "application_credentials": {
+    "description": "Create a **Site Access** application for the Monitoring API in the [SolarEdge developer console]({console_url}), signed in with your SolarEdge account.\n\n- Origin URL: `{origin_url}`\n- Redirect URI: `{redirect_url}`\n- Returned URL: leave it empty\n- Scope: `SITE_DATA`\n\nThen enter the client ID and the client secret below. SolarEdge shows the secret only once."
+  },
+  "config": {
+    "step": {
+      "pick_implementation": {
+        "title": "Pick authentication method",
+        "data": {
+          "implementation": "Application credentials"
+        }
+      },
+      "auth": {
+        "title": "Authorize SolarEdge",
+        "description": "1. [Open SolarEdge]({authorize_url}) in a new tab, sign in as the site owner, and approve the access.\n2. You land on a My Home Assistant page that says **This link has invalid parameters**. This is expected, because SolarEdge does not return a parameter that page needs.\n3. Copy the full address of that page from the address bar and paste it below. Do it right away: the code it contains expires and works only once.",
+        "data": {
+          "callback_url": "Address of the final page"
+        },
+        "data_description": {
+          "callback_url": "The address contains code, site_id and external_id."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Authorize SolarEdge again",
+        "description": "The SolarEdge authorization expired or was revoked. Authorize the same site again to keep downloading its history."
+      }
+    },
+    "error": {
+      "invalid_callback": "This is not the address of the final page. Copy all of it, including the part after the question mark.",
+      "wrong_callback": "This address belongs to another authorization attempt. Open SolarEdge with the link above and approve the access again."
+    },
+    "abort": {
+      "already_configured": "This SolarEdge site is already configured. Its authorization has been updated.",
+      "already_in_progress": "Configuration is already in progress.",
+      "cannot_connect": "SolarEdge could not be reached. Try again.",
+      "invalid_auth": "SolarEdge rejected the authorization.",
+      "missing_configuration": "The application credentials integration is not available.",
+      "missing_credentials": "Add the SolarEdge application credentials first.",
+      "oauth_error": "SolarEdge returned invalid token data.",
+      "oauth_failed": "SolarEdge did not issue an access token. Check the client ID and the client secret.",
+      "oauth_implementation_unavailable": "The application credentials are temporarily unavailable.",
+      "oauth_timeout": "Timeout requesting the access token.",
+      "oauth_unauthorized": "SolarEdge refused to issue an access token. Check the client ID and the client secret.",
+      "reauth_successful": "SolarEdge has been authorized again.",
+      "site_not_accessible": "SolarEdge does not allow access to the site you authorized.",
+      "wrong_site": "You authorized a different site. Start again and select the configured one."
+    }
+  },
   "services": {
+    "inspect_history": {
+      "name": "Inspect history",
+      "description": "Downloads SolarEdge history from an explicit date and returns the available range without modifying Home Assistant states or recorder data.",
+      "fields": {
+        "site_id": {
+          "name": "Site ID",
+          "description": "Configured SolarEdge site. Needed only when several sites are configured."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "Earliest date to request from SolarEdge."
+        },
+        "granularity": {
+          "name": "Granularity",
+          "description": "Resolution requested from SolarEdge for the inspection."
+        }
+      }
+    },
     "update_history": {
       "name": "Update history",
       "description": "Downloads the complete SolarEdge production history and permanently replaces raw states and statistics for one energy sensor, typically a utility meter.",
       "fields": {
-        "api_key": {
-          "name": "API key",
-          "description": "SolarEdge Monitoring API key. It is used only for this call."
-        },
         "site_id": {
           "name": "Site ID",
-          "description": "Numeric SolarEdge site identifier accessible by the API key."
+          "description": "Configured SolarEdge site. Needed only when several sites are configured."
         },
         "target_entity": {
           "name": "Target sensor",

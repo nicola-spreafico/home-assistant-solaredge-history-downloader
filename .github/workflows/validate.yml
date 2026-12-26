@@ -21,15 +21,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # pycares 5 breaks the aiodns release pinned by Home Assistant 2025.12.
           - homeassistant: minimum
-            package: homeassistant==2025.12.0
+            python: "3.13"
+            packages: --with 'homeassistant==2025.12.0' --with 'pycares<5'
+          # The lower bound keeps the resolver from silently picking an old release.
           - homeassistant: latest
-            package: homeassistant
+            python: "3.14"
+            packages: --with 'homeassistant>=2026.12'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - name: Install uv
         run: python -m pip install uv
       - name: Ruff
@@ -38,9 +42,8 @@ jobs:
           uvx ruff format --check .
       - name: Pytest
         run: >-
-          uv run --no-project --python 3.13
-          --with "${{ matrix.package }}"
-          --with "pycares<5"
+          uv run --no-project --python ${{ matrix.python }}
+          ${{ matrix.packages }}
           --with pytest
           --with pytest-asyncio
           pytest -q

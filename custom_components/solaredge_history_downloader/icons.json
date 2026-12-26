@@ -1,5 +1,8 @@
 {
   "services": {
+    "inspect_history": {
+      "service": "mdi:text-search"
+    },
     "update_history": {
       "service": "mdi:history"
     }
