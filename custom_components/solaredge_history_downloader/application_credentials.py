@@ -15,7 +15,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DEVELOPER_CONSOLE_URL, OAUTH2_AUTHORIZE_URL, OAUTH2_TOKEN_URL
+from .const import (
+    DEVELOPER_CONSOLE_URL,
+    OAUTH2_AUTHORIZE_URL,
+    OAUTH2_REDIRECT_URL,
+    OAUTH2_TOKEN_URL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _TOKEN_TIMEOUT = ClientTimeout(total=30)
@@ -65,5 +70,5 @@ async def async_get_description_placeholders(hass: HomeAssistant) -> dict[str, s
     return {
         "console_url": DEVELOPER_CONSOLE_URL,
         "origin_url": "https://my.home-assistant.io",
-        "redirect_url": "https://my.home-assistant.io/redirect/oauth",
+        "redirect_url": OAUTH2_REDIRECT_URL,
     }

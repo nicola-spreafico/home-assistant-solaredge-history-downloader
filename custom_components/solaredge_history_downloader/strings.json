@@ -10,14 +10,14 @@
           "implementation": "Application credentials"
         }
       },
-      "site": {
-        "title": "Select the SolarEdge site",
-        "description": "Enter the ID of the site you have just authorized. You can find it in the mySolarEdge app or in the SolarEdge monitoring portal, under the site details.",
+      "auth": {
+        "title": "Authorize SolarEdge",
+        "description": "1. [Open SolarEdge]({authorize_url}) in a new tab, sign in as the site owner, and approve the access.\n2. You land on a My Home Assistant page that says **This link has invalid parameters**. This is expected, because SolarEdge does not return a parameter that page needs.\n3. Copy the full address of that page from the address bar and paste it below. Do it right away: the code it contains expires and works only once.",
         "data": {
-          "site_id": "Site ID"
+          "callback_url": "Address of the final page"
         },
         "data_description": {
-          "site_id": "Numeric identifier of the SolarEdge site."
+          "callback_url": "The address contains code, site_id and external_id."
         }
       },
       "reauth_confirm": {
@@ -26,27 +26,24 @@
       }
     },
     "error": {
-      "cannot_connect": "SolarEdge could not be reached. Try again.",
-      "invalid_auth": "SolarEdge rejected the authorization.",
-      "site_not_accessible": "This site does not exist or is not the one you authorized."
+      "invalid_callback": "This is not the address of the final page. Copy all of it, including the part after the question mark.",
+      "wrong_callback": "This address belongs to another authorization attempt. Open SolarEdge with the link above and approve the access again."
     },
     "abort": {
       "already_configured": "This SolarEdge site is already configured. Its authorization has been updated.",
       "already_in_progress": "Configuration is already in progress.",
-      "authorize_url_timeout": "Timeout generating the authorization URL.",
       "cannot_connect": "SolarEdge could not be reached. Try again.",
       "invalid_auth": "SolarEdge rejected the authorization.",
       "missing_configuration": "The application credentials integration is not available.",
       "missing_credentials": "Add the SolarEdge application credentials first.",
-      "no_url_available": "No URL is available. For information about this error, [check the help section]({docs_url}).",
       "oauth_error": "SolarEdge returned invalid token data.",
       "oauth_failed": "SolarEdge did not issue an access token. Check the client ID and the client secret.",
       "oauth_implementation_unavailable": "The application credentials are temporarily unavailable.",
       "oauth_timeout": "Timeout requesting the access token.",
       "oauth_unauthorized": "SolarEdge refused to issue an access token. Check the client ID and the client secret.",
       "reauth_successful": "SolarEdge has been authorized again.",
-      "site_not_accessible": "The configured site is not the one you authorized.",
-      "user_rejected_authorize": "The authorization was rejected: {error}"
+      "site_not_accessible": "SolarEdge does not allow access to the site you authorized.",
+      "wrong_site": "You authorized a different site. Start again and select the configured one."
     }
   },
   "services": {

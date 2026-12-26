@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from collections.abc import Mapping
 from typing import Any
 
@@ -10,6 +11,7 @@ import voluptuous as vol
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2FlowHandler
+from yarl import URL
 
 from .client import (
     SolarEdgeApiError,
@@ -17,13 +19,38 @@ from .client import (
     SolarEdgeClient,
     SolarEdgeSiteAccessError,
 )
-from .const import CONF_SITE_ID, DOMAIN, OAUTH2_SCOPE
+from .const import (
+    CONF_SITE_ID,
+    DOMAIN,
+    OAUTH2_AUTHORIZE_URL,
+    OAUTH2_REDIRECT_URL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
-SITE_SCHEMA = vol.Schema(
-    {vol.Required(CONF_SITE_ID): vol.All(vol.Coerce(int), vol.Range(min=1))}
-)
+CONF_CALLBACK_URL = "callback_url"
+AUTH_SCHEMA = vol.Schema({vol.Required(CONF_CALLBACK_URL): str})
+
+
+class CallbackError(ValueError):
+    """The pasted address is not the result of this authorization."""
+
+
+def parse_callback(address: str, external_id: str) -> tuple[str, int]:
+    """Return the authorization code and site ID from the final address."""
+    try:
+        query = URL(address.strip()).query
+        code = query["code"]
+        site_id = int(query["site_id"])
+    except (KeyError, ValueError) as err:
+        raise CallbackError("invalid_callback") from err
+    if not code or site_id < 1:
+        raise CallbackError("invalid_callback")
+    if not secrets.compare_digest(
+        query.get("external_id", "").encode(), external_id.encode()
+    ):
+        raise CallbackError("wrong_callback")
+    return code, site_id
 
 
 class SolarEdgeFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
@@ -34,16 +61,50 @@ class SolarEdgeFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
     def __init__(self) -> None:
         super().__init__()
         self._oauth_data: dict[str, Any] = {}
+        self._external_id = secrets.token_urlsafe(24)
+        self._site_id = 0
 
     @property
     def logger(self) -> logging.Logger:
         """Return the logger used by the OAuth2 flow."""
         return _LOGGER
 
-    @property
-    def extra_authorize_data(self) -> dict[str, Any]:
-        """Request read access to site-level data only."""
-        return {"scope": OAUTH2_SCOPE}
+    async def async_step_auth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Send the user to SolarEdge and ask for the address they land on.
+
+        SolarEdge drops the OAuth state parameter, which both My Home Assistant
+        and the Home Assistant callback require, so the flow cannot resume by
+        itself. SolarEdge does return external_id, which serves the same purpose.
+        """
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                code, self._site_id = parse_callback(
+                    user_input[CONF_CALLBACK_URL], self._external_id
+                )
+            except CallbackError as err:
+                errors[CONF_CALLBACK_URL] = str(err)
+            else:
+                self.external_data = {
+                    "code": code,
+                    "state": {"redirect_uri": OAUTH2_REDIRECT_URL},
+                }
+                return await self.async_step_creation()
+        return self.async_show_form(
+            step_id="auth",
+            data_schema=AUTH_SCHEMA,
+            errors=errors,
+            description_placeholders={
+                "authorize_url": str(
+                    URL(OAUTH2_AUTHORIZE_URL).with_query(
+                        client_id=self.flow_impl.client_id,
+                        external_id=self._external_id,
+                    )
+                )
+            },
+        )
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
@@ -60,40 +121,22 @@ class SolarEdgeFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
         return await self.async_step_user()
 
     async def async_oauth_create_entry(self, data: dict[str, Any]) -> ConfigFlowResult:
-        """Store the tokens, or ask which site they belong to."""
+        """Check that the tokens can read the authorized site and store them."""
         self._oauth_data = data
-        if self.source != SOURCE_REAUTH:
-            return await self.async_step_site()
-
-        entry = self._get_reauth_entry()
-        _, error = await self._async_site_name(entry.data[CONF_SITE_ID])
+        entry = self._get_reauth_entry() if self.source == SOURCE_REAUTH else None
+        if entry is not None and entry.data[CONF_SITE_ID] != self._site_id:
+            return self.async_abort(reason="wrong_site")
+        name, error = await self._async_site_name(self._site_id)
         if error is not None:
             return self.async_abort(reason=error)
-        return self.async_update_reload_and_abort(entry, data={**entry.data, **data})
-
-    async def async_step_site(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Ask for the site ID.
-
-        Home Assistant drops the site_id that SolarEdge adds to the callback, and
-        the site list endpoint does not accept OAuth tokens.
-        """
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            site_id: int = user_input[CONF_SITE_ID]
-            name, error = await self._async_site_name(site_id)
-            if error is None:
-                await self.async_set_unique_id(str(site_id))
-                self._abort_if_unique_id_configured(updates=self._oauth_data)
-                return self.async_create_entry(
-                    title=name, data={**self._oauth_data, CONF_SITE_ID: site_id}
-                )
-            errors["base"] = error
-        return self.async_show_form(
-            step_id="site",
-            data_schema=self.add_suggested_values_to_schema(SITE_SCHEMA, user_input),
-            errors=errors,
+        if entry is not None:
+            return self.async_update_reload_and_abort(
+                entry, data={**entry.data, **data}
+            )
+        await self.async_set_unique_id(str(self._site_id))
+        self._abort_if_unique_id_configured(updates=data)
+        return self.async_create_entry(
+            title=name, data={**data, CONF_SITE_ID: self._site_id}
         )
 
     async def _async_site_name(self, site_id: int) -> tuple[str, str | None]:

@@ -70,7 +70,6 @@ key or token is ever part of an action call, a response, or a trace.
   authorize an application; if your account is not the owner, ask your installer
   to set you as the site owner.
 - A free SolarEdge developer account.
-- The SolarEdge site ID, shown in the mySolarEdge app under the site details.
 
 The integration has no additional Python dependencies.
 
@@ -119,15 +118,17 @@ integration uses the V2 API, where the site owner authorizes an application.
 3. Copy the client ID and the client secret. The secret is shown only once.
 4. In Home Assistant, open **Settings > Devices & services > Add integration** and
    select **SolarEdge History Downloader**.
-5. Enter the client ID and the client secret, sign in to SolarEdge, and approve
-   the access.
-6. Enter the ID of the site you have authorized.
+5. Enter the client ID and the client secret.
+6. Follow the link to SolarEdge, sign in as the site owner, and approve the
+   access. You land on a My Home Assistant page that says *This link has invalid
+   parameters*. This is expected: SolarEdge does not return a parameter that page
+   needs.
+7. Copy the full address of that page, paste it into the Home Assistant dialog,
+   and submit it right away. The code in the address works only once; do not share
+   it.
 
-One authorization covers one site. Add the integration again for each other site.
-
-If you have disabled the `my` integration in Home Assistant, use your own Home
-Assistant URL as the origin and `<your URL>/auth/external/callback` as the
-redirect URI.
+The site is read from the address. One authorization covers one site: add the
+integration again for each other site.
 
 SolarEdge cancels an authorization that is not renewed for 14 days, so the
 integration renews it once a day. If Home Assistant stays off for longer, it asks
