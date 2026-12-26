@@ -50,10 +50,9 @@ statistics are replaced in one database transaction. If that transaction
 fails, it is rolled back. The destructive action also requires the exact
 confirmation value `REPLACE`.
 
-The integration does not log or return the API key. However, Home Assistant
-automation and script traces can retain action data. For this reason, run
-destructive maintenance actions manually, or disable and delete their traces
-when an API key must not remain in trace storage.
+Both actions can be run by Home Assistant administrators only. The integration
+reads SolarEdge data with an OAuth authorization that Home Assistant stores; no
+key or token is ever part of an action call, a response, or a trace.
 
 ## Requirements
 
@@ -67,21 +66,13 @@ when an API key must not remain in trace storage.
   cron attributes) — and their history is reconstructed per reset cycle. Any
   other sensor is accepted with `target_type: sensor` and receives a
   cumulative lifetime total.
-- A SolarEdge Monitoring API key with access to the requested site.
-- The SolarEdge site ID used by the API.
+- A SolarEdge account that **owns** the site. SolarEdge lets only the site owner
+  authorize an application; if your account is not the owner, ask your installer
+  to set you as the site owner.
+- A free SolarEdge developer account.
+- The SolarEdge site ID, shown in the mySolarEdge app under the site details.
 
-The integration currently requires `solaredge==1.1.1`. Home Assistant installs
-this Python dependency when it loads the integration.
-
-### Python dependency compatibility
-
-This integration uses `solaredge==1.1.1`, the latest version available when
-this release was published. Home Assistant installs Python requirements in a
-shared environment, so it cannot load integrations that require incompatible
-versions of the same package. Before installing, check the requirements of any
-other SolarEdge custom integration already in use. For example,
-[SolarEdge Forecast](https://github.com/nelbs/solaredge-forecast/blob/main/custom_components/solaredge_forecast/manifest.json#L10)
-requires `solaredge==0.0.4`; installing both integrations can therefore fail.
+The integration has no additional Python dependencies.
 
 Tariff meters and custom cron reset schedules are not supported because their
 period boundaries cannot be reconstructed reliably from SolarEdge production
@@ -106,32 +97,54 @@ Use [Install SolarEdge History Downloader with HACS](https://my.home-assistant.i
 Copy `custom_components/solaredge_history_downloader` into the Home Assistant
 `custom_components` directory, then restart Home Assistant.
 
-### Configure the API key
+### Connect your SolarEdge site
 
-Retrieve the key from the **SolarEdge Monitoring portal** under **Admin > API
-Access**. You need SolarEdge account permissions to view or create an API key,
-and the key must have access to the site identified by `site_id`. If your
-SolarEdge account does not provide access to this data or section, ask your
-SolarEdge installer to enable it or provide the API key.
+SolarEdge shut down the Monitoring API V1 and its API keys in November 2026. The
+integration uses the V2 API, where the site owner authorizes an application.
 
-First add the SolarEdge Monitoring API key to Home Assistant's `secrets.yaml`:
+1. Sign in to the [SolarEdge developer console](https://developer.solaredge.com)
+   with your SolarEdge account and complete the developer profile. The Free tier
+   is enough.
+2. Create an application:
 
-```yaml
-solaredge_api_key: YOUR_SOLAREDGE_API_KEY
-```
+   | Setting | Value |
+   | --- | --- |
+   | Service | Monitoring API |
+   | Access type | **Site Access** |
+   | Origin URL | `https://my.home-assistant.io` |
+   | Redirect URI | `https://my.home-assistant.io/redirect/oauth` |
+   | Returned URL | Leave empty |
+   | Scope | `SITE_DATA` |
 
-Then add this top-level configuration to `configuration.yaml` and restart:
+3. Copy the client ID and the client secret. The secret is shown only once.
+4. In Home Assistant, open **Settings > Devices & services > Add integration** and
+   select **SolarEdge History Downloader**.
+5. Enter the client ID and the client secret, sign in to SolarEdge, and approve
+   the access.
+6. Enter the ID of the site you have authorized.
 
-```yaml
-solaredge_history_downloader:
-  api_key: !secret solaredge_api_key
-```
+One authorization covers one site. Add the integration again for each other site.
 
-The API key can also be supplied directly in an action call. An action-level
-key overrides the YAML value. The `site_id` is always supplied per action, so
-one API key can be used with multiple SolarEdge sites.
+If you have disabled the `my` integration in Home Assistant, use your own Home
+Assistant URL as the origin and `<your URL>/auth/external/callback` as the
+redirect URI.
 
-After the restart, the actions are available under **Developer tools > Actions**.
+SolarEdge cancels an authorization that is not renewed for 14 days, so the
+integration renews it once a day. If Home Assistant stays off for longer, it asks
+you to authorize the site again.
+
+The actions are available under **Developer tools > Actions**.
+
+### Upgrade from 1.x
+
+Version 1.x no longer works because SolarEdge shut down the API it used.
+
+1. Remove the `solaredge_history_downloader:` block from `configuration.yaml` and
+   its key from `secrets.yaml`.
+2. Update the integration, restart Home Assistant, and connect your site as
+   described above.
+3. Remove `api_key` from your action calls. `site_id` is now optional when only
+   one site is configured.
 
 ## How to use it
 
@@ -163,7 +176,6 @@ the action. The equivalent YAML is:
 ```yaml
 action: solaredge_history_downloader.inspect_history
 data:
-  site_id: 12345678
   start_date: "2021-01-01"
   granularity: monthly
 ```
@@ -172,9 +184,8 @@ data:
 
 | Parameter | Required | What it does |
 | --- | --- | --- |
-| `api_key` | No | Uses this API key instead of the key configured in YAML. |
-| `site_id` | Yes | Identifies the SolarEdge site to inspect. It must be accessible by the API key. |
-| `start_date` | Yes | Earliest date to request. SolarEdge may still return a later effective range if older data is unavailable. |
+| `site_id` | No | Selects the configured SolarEdge site. Required only when several sites are configured. |
+| `start_date` | Yes | Earliest date to request. A date before the site's first data is moved to that first date. |
 | `granularity` | Yes | Selects `hourly`, `daily`, `monthly`, `annual`, or `lifetime` aggregation. |
 
 ### Successful output
@@ -192,14 +203,16 @@ data_period_start: "2025-01-07"
 data_period_end: "2026-07-14"
 source_start: "2025-01-01"
 source_end: "2026-07-14"
-api_requests: 19
+hourly_start: null
+api_requests: 3
 downloaded_points: 19
 ```
 
 `data_period_start` and `data_period_end` describe the period reported by the
 SolarEdge site metadata. `source_start` and `source_end` describe the points
 that were actually returned after the requested date and aggregation were
-applied.
+applied. `hourly_start` is the first day with hourly values in an `hourly`
+download.
 
 ## Action 2: rebuild utility-meter history
 
@@ -231,7 +244,6 @@ Equivalent YAML:
 ```yaml
 action: solaredge_history_downloader.update_history
 data:
-  site_id: 12345678
   target_entity: sensor.my_solaredge_utility_meter
   target_type: meter
   granularity: monthly
@@ -242,8 +254,7 @@ data:
 
 | Parameter | Required | What it does |
 | --- | --- | --- |
-| `api_key` | No | Uses this API key instead of the key configured in YAML. |
-| `site_id` | Yes | Identifies the SolarEdge site used as the source of production data. |
+| `site_id` | No | Selects the configured SolarEdge site. Required only when several sites are configured. |
 | `target_entity` | Yes | Selects the energy sensor whose history will be replaced. |
 | `target_type` | Yes | Declares the target as `meter` or `sensor`. A `meter` (from any integration) is reconstructed per reset cycle and calibrated afterwards; a `sensor` gets a cumulative lifetime total. The action is blocked when the declaration does not match the loaded entity. |
 | `granularity` | Yes | Selects `hourly`, `daily`, `monthly`, `annual`, or `lifetime` source aggregation. |
@@ -262,7 +273,8 @@ site_timezone: Europe/Rome
 granularity: daily
 source_start: "2021-05-12"
 source_end: "2025-12-31"
-api_requests: 5
+hourly_start: null
+api_requests: 65
 downloaded_points: 1695
 deleted_states: 2500
 deleted_short_term_statistics: 1800
@@ -281,7 +293,7 @@ normally after the action.
 
 | Value | Result |
 | --- | --- |
-| `hourly` | One point per available hour |
+| `hourly` | One point per available hour of the last year, one point per day before that |
 | `daily` | One point per available day |
 | `monthly` | One point per calendar month |
 | `annual` | One point per calendar year |
@@ -292,6 +304,12 @@ example, hourly data can rebuild a monthly meter, while annual data cannot
 truthfully rebuild a monthly meter and is rejected. Hourly is the finest
 resolution exposed by this integration, so a quarter-hourly utility meter
 cannot be reconstructed.
+
+SolarEdge provides hourly data for the last year only. For older dates an
+`hourly` download uses daily values, so the older history is kept. Daily values
+cannot rebuild an hourly meter, or a meter whose offset is not a whole number of
+days: for those targets the action stops before changing anything if the site
+history is older than one year.
 
 Offsets are supported only when source bucket boundaries can represent them
 without splitting SolarEdge values. Monthly, annual, and lifetime operations
@@ -304,10 +322,15 @@ include:
 
 | Error | Meaning |
 | --- | --- |
-| `SolarEdge API key is required by the action or integration YAML` | No API key was supplied in the action or integration configuration. |
-| `SolarEdge rejected the API key or the key cannot access the site` | The key is invalid, expired, or not authorized for the site. |
-| `SolarEdge site ... does not exist or is not accessible` | The site ID is incorrect or unavailable to the key. |
-| `SolarEdge API request limit reached; retry later` | The API returned HTTP 429. Wait before retrying. |
+| `No SolarEdge site is configured and loaded` | Add the integration, or check its status, under **Settings > Devices & services**. |
+| `SolarEdge site ... is not configured or not loaded` | The `site_id` does not match a configured site. |
+| `Several SolarEdge sites are configured; specify site_id` | Add `site_id` to the action. |
+| `SolarEdge authorization expired or was revoked` | Authorize the site again from the notification in **Devices & services**. |
+| `The SolarEdge site does not exist or is not covered by this authorization` | The site ID is incorrect, or another site was authorized. |
+| `SolarEdge monthly credit limit reached` | The monthly allowance of your developer account is used up. Wait for the next billing cycle. |
+| `SolarEdge API request limit reached; retry later` | SolarEdge kept refusing calls after several waits. |
+| `SolarEdge provides hourly data for the last year only...` | The target needs hourly values for a period SolarEdge no longer serves hourly. Use a coarser meter. |
+| `Unauthorized` | The user running the action is not an administrator. |
 | `Unable to reach the SolarEdge API` | Home Assistant could not connect to SolarEdge. |
 | `SolarEdge returned no production values...` | The selected site/date range returned no usable data. |
 | `Home Assistant recorder is not ready` | Wait until Recorder has finished starting. |
@@ -323,23 +346,31 @@ with the latest reconstructed value, or restore the backup.
 
 ## SolarEdge API limits
 
-SolarEdge documents these limits for the Monitoring API:
+The Free tier of a SolarEdge developer account includes 2,000 credits per month
+and 10 calls per minute. One successful call uses one credit. SolarEdge also
+limits the period of a single call, so the number of calls depends on the
+granularity:
 
-- 300 requests per API key and site per day.
-- A maximum of three concurrent requests.
+| Granularity | Calls |
+| --- | --- |
+| `hourly` | About 365 for the last year, plus the daily calls for older dates |
+| `daily` | About 14 per year of history |
+| `monthly` | 1 every 2 years of history |
+| `annual`, `lifetime` | 1 |
 
-This integration downloads sequentially and never intentionally exceeds three
-concurrent requests. Long hourly or daily ranges may require multiple API
-requests, so check `api_requests` in the inspection response before starting a
-large replacement. The integration does not bypass SolarEdge's account or API
-limits.
+Every action uses two more calls to read the site and its data period. The
+response reports the total as `api_requests`.
+
+Downloads are sequential and wait when the per-minute limit is reached. On the
+Free tier a full year of hourly data takes about 40 minutes. The action keeps
+running if you close the browser, but its response is then lost.
 
 ## How the replacement works
 
 For `update_history`, the integration:
 
 1. Validates the target utility meter, Recorder, cycle, offset, and unit.
-2. Validates the API key and site through SolarEdge site details.
+2. Validates the authorization and the site through SolarEdge site details.
 3. Reads the site's actual data period and timezone.
 4. Downloads all requested points and chunks requests where required.
 5. Converts units, sorts points, removes duplicates, and validates the data.

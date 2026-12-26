@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
@@ -20,11 +21,17 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
-from httpx import HTTPStatusError, RequestError
 
+from .client import (
+    SolarEdgeApiError,
+    SolarEdgeAuthError,
+    SolarEdgeClient,
+    SolarEdgeCreditLimitError,
+    SolarEdgeSiteAccessError,
+)
 from .const import (
-    CONF_API_KEY,
     CONF_CONFIRM_REPLACEMENT,
     CONF_GRANULARITY,
     CONF_SITE_ID,
@@ -32,7 +39,6 @@ from .const import (
     CONF_TARGET_ENTITY,
     CONF_TARGET_TYPE,
     CONFIRM_REPLACEMENT,
-    DATA_CONFIG,
     DATA_LOCKS,
     DOMAIN,
     TARGET_TYPE_METER,
@@ -40,13 +46,19 @@ from .const import (
 )
 from .history import (
     DownloadGranularity,
+    MeterCycle,
     reconstruct_history,
     standard_statistic_rows,
     validate_granularity_for_meter,
 )
 from .meter import SERVICE_CALIBRATE, TargetMeter, resolve_target_meter
 from .recorder import async_replace_history
-from .solaredge_api import SolarEdgeDataError, SolarEdgeHistoryDownloader
+from .solaredge_api import (
+    DownloadResult,
+    HourlyHistoryError,
+    SolarEdgeDataError,
+    SolarEdgeHistoryDownloader,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,8 +68,7 @@ ATTR_VALUE = "value"
 
 SERVICE_SCHEMA = vol.Schema(
     {
-        vol.Optional(CONF_API_KEY): vol.All(cv.string, vol.Length(min=1)),
-        vol.Required(CONF_SITE_ID): vol.All(vol.Coerce(int), vol.Range(min=1)),
+        vol.Optional(CONF_SITE_ID): vol.All(vol.Coerce(int), vol.Range(min=1)),
         vol.Required(CONF_TARGET_ENTITY): cv.entity_id,
         vol.Required(CONF_TARGET_TYPE): vol.In([TARGET_TYPE_METER, TARGET_TYPE_SENSOR]),
         vol.Required(CONF_GRANULARITY): vol.In(
@@ -69,8 +80,7 @@ SERVICE_SCHEMA = vol.Schema(
 
 INSPECT_SERVICE_SCHEMA = vol.Schema(
     {
-        vol.Optional(CONF_API_KEY): vol.All(cv.string, vol.Length(min=1)),
-        vol.Required(CONF_SITE_ID): vol.All(vol.Coerce(int), vol.Range(min=1)),
+        vol.Optional(CONF_SITE_ID): vol.All(vol.Coerce(int), vol.Range(min=1)),
         vol.Required(CONF_START_DATE): cv.date,
         vol.Required(CONF_GRANULARITY): vol.In(
             [granularity.value for granularity in DownloadGranularity]
@@ -83,7 +93,7 @@ async def async_update_history(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
     """Download and atomically replace one utility meter's recorder history."""
-    api_key, site_id = _resolve_credentials(hass, call)
+    entry = _resolve_entry(hass, call)
     entity_id: str = call.data[CONF_TARGET_ENTITY]
     lock = _target_lock(hass, entity_id)
     if lock.locked():
@@ -104,17 +114,25 @@ async def async_update_history(
         except ValueError as err:
             raise ServiceValidationError(str(err)) from err
         download = await _async_download(
-            api_key=api_key,
-            site_id=site_id,
-            granularity=granularity,
+            hass,
+            entry,
+            granularity,
+            # Daily values can only fill whole days of the meter cycle.
+            allow_daily_fallback=(
+                target.cycle is not MeterCycle.HOURLY
+                and not target.offset % timedelta(days=1)
+            ),
         )
-        points = reconstruct_history(
-            download.intervals,
-            target.cycle,
-            dt_util.get_default_time_zone(),
-            target.unit,
-            target.offset,
-        )
+        try:
+            points = reconstruct_history(
+                download.intervals,
+                target.cycle,
+                dt_util.get_default_time_zone(),
+                target.unit,
+                target.offset,
+            )
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
         state = hass.states.get(entity_id)
         if state is None:
             raise ServiceValidationError(
@@ -161,6 +179,7 @@ async def async_update_history(
         "granularity": granularity.value,
         "source_start": download.site.start.isoformat(),
         "source_end": download.site.end.isoformat(),
+        "hourly_start": _isoformat(download.hourly_start),
         "api_requests": download.requests,
         "downloaded_points": len(download.intervals),
         "deleted_states": replacement.deleted_states,
@@ -177,15 +196,14 @@ async def async_inspect_history(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
     """Download history for inspection without modifying recorder data."""
-    api_key, site_id = _resolve_credentials(hass, call)
+    entry = _resolve_entry(hass, call)
     granularity = DownloadGranularity(call.data[CONF_GRANULARITY])
     requested_start: date = call.data[CONF_START_DATE]
     download = await _async_download(
-        api_key=api_key,
-        site_id=site_id,
-        granularity=granularity,
-        start_date=requested_start,
+        hass, entry, granularity, start_date=requested_start
     )
+    timezone = download.site.timezone
+    last_instant = download.intervals[-1].end - timedelta(microseconds=1)
     return {
         "status": "success",
         "site_id": download.site.site_id,
@@ -195,57 +213,81 @@ async def async_inspect_history(
         "requested_start": requested_start.isoformat(),
         "data_period_start": download.site.start.isoformat(),
         "data_period_end": download.site.end.isoformat(),
-        "source_start": download.intervals[0].start.date().isoformat(),
-        "source_end": download.intervals[-1].end.date().isoformat(),
+        "source_start": download.intervals[0]
+        .start.astimezone(timezone)
+        .date()
+        .isoformat(),
+        "source_end": last_instant.astimezone(timezone).date().isoformat(),
+        "hourly_start": _isoformat(download.hourly_start),
         "api_requests": download.requests,
         "downloaded_points": len(download.intervals),
     }
 
 
-def _resolve_credentials(hass: HomeAssistant, call: ServiceCall) -> tuple[str, int]:
-    """Use an explicit site ID and an action or YAML-resolved API key."""
-    defaults = hass.data.get(DOMAIN, {}).get(DATA_CONFIG, {})
-    api_key = call.data.get(CONF_API_KEY) or defaults.get(CONF_API_KEY)
-    site_id = call.data[CONF_SITE_ID]
-    if not api_key:
+def _resolve_entry(hass: HomeAssistant, call: ServiceCall) -> ConfigEntry:
+    """Return the authorized site selected by the action."""
+    entries = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.state is ConfigEntryState.LOADED
+    ]
+    site_id = call.data.get(CONF_SITE_ID)
+    if site_id is not None:
+        entries = [entry for entry in entries if entry.data[CONF_SITE_ID] == site_id]
+        if not entries:
+            raise ServiceValidationError(
+                f"SolarEdge site {site_id} is not configured or not loaded; add it "
+                "under Settings > Devices & services"
+            )
+    if not entries:
         raise ServiceValidationError(
-            "SolarEdge API key is required by the action or integration YAML"
+            "No SolarEdge site is configured and loaded; add the integration under "
+            "Settings > Devices & services"
         )
-    return api_key, int(site_id)
+    if len(entries) > 1:
+        raise ServiceValidationError(
+            "Several SolarEdge sites are configured; specify site_id"
+        )
+    return entries[0]
 
 
 async def _async_download(
-    *,
-    api_key: str,
-    site_id: int,
+    hass: HomeAssistant,
+    entry: ConfigEntry,
     granularity: DownloadGranularity,
+    *,
     start_date: date | None = None,
-):
+    allow_daily_fallback: bool = True,
+) -> DownloadResult:
+    client = SolarEdgeClient(async_get_clientsession(hass), entry.runtime_data)
     try:
-        return await SolarEdgeHistoryDownloader(api_key, site_id).async_download(
-            granularity, start_date=start_date
+        return await SolarEdgeHistoryDownloader(
+            client, entry.data[CONF_SITE_ID]
+        ).async_download(
+            granularity,
+            start_date=start_date,
+            allow_daily_fallback=allow_daily_fallback,
         )
-    except HTTPStatusError as err:
-        status = err.response.status_code
-        if status in {401, 403}:
-            message = "SolarEdge rejected the API key or the key cannot access the site"
-        elif status == 404:
-            message = f"SolarEdge site {site_id} does not exist or is not accessible"
-        elif status == 429:
-            message = "SolarEdge API request limit reached; retry later"
-        else:
-            message = f"SolarEdge API returned HTTP status {status}"
-            detail = " ".join(err.response.text.split())
-            if detail:
-                message = f"{message}: {detail[:500]}"
-        raise ServiceValidationError(message) from err
-    except RequestError as err:
-        raise HomeAssistantError("Unable to reach the SolarEdge API") from err
-    except SolarEdgeDataError as err:
+    except SolarEdgeAuthError as err:
+        entry.async_start_reauth(hass)
+        raise HomeAssistantError(
+            f"{err}; authorize the site again under Settings > Devices & services"
+        ) from err
+    except (
+        HourlyHistoryError,
+        SolarEdgeCreditLimitError,
+        SolarEdgeSiteAccessError,
+    ) as err:
+        raise ServiceValidationError(str(err)) from err
+    except (SolarEdgeApiError, SolarEdgeDataError) as err:
         raise HomeAssistantError(str(err)) from err
     except Exception as err:
         _LOGGER.error("Unexpected SolarEdge download failure (%s)", type(err).__name__)
         raise HomeAssistantError("Unexpected SolarEdge download failure") from err
+
+
+def _isoformat(value: date | None) -> str | None:
+    return None if value is None else value.isoformat()
 
 
 def _validate_recorder_target(hass: HomeAssistant, target: TargetMeter) -> bool:

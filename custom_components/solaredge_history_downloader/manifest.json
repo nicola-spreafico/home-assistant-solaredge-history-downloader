@@ -1,15 +1,22 @@
 {
   "domain": "solaredge_history_downloader",
   "name": "SolarEdge History Downloader",
-  "after_dependencies": ["sensor"],
-  "codeowners": ["@nicola-spreafico"],
-  "config_flow": false,
-  "dependencies": ["recorder", "utility_meter"],
+  "after_dependencies": [
+    "sensor"
+  ],
+  "codeowners": [
+    "@nicola-spreafico"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "application_credentials",
+    "recorder",
+    "utility_meter"
+  ],
   "documentation": "https://github.com/nicola-spreafico/home-assistant-solaredge-history-downloader",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/nicola-spreafico/home-assistant-solaredge-history-downloader/issues",
-  "loggers": ["solaredge"],
-  "requirements": ["solaredge==1.1.1"],
-  "version": "1.0.3"
+  "requirements": [],
+  "version": "2.0.0"
 }
