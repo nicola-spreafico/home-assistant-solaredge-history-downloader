@@ -1,6 +1,6 @@
 # SolarEdge History Downloader
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Marketplace Custom](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Validate](https://github.com/nicola-spreafico/home-assistant-solaredge-history-downloader/actions/workflows/validate.yml/badge.svg)](https://github.com/nicola-spreafico/home-assistant-solaredge-history-downloader/actions/workflows/validate.yml)
 [![HACS Validation](https://github.com/nicola-spreafico/home-assistant-solaredge-history-downloader/actions/workflows/hacs.yml/badge.svg)](https://github.com/nicola-spreafico/home-assistant-solaredge-history-downloader/actions/workflows/hacs.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/nicola-spreafico/home-assistant-solaredge-history-downloader?include_prereleases)](https://github.com/nicola-spreafico/home-assistant-solaredge-history-downloader/releases)
@@ -57,7 +57,8 @@ key or token is ever part of an action call, a response, or a trace.
 ## Requirements
 
 - Home Assistant 2025.12.0 or newer.
-- HACS, or a manual installation of the custom component.
+- The Marketplace (built into Home Assistant 2026.11 and newer), HACS on older
+  versions, or a manual installation of the custom component.
 - Recorder enabled. If the target sensor is excluded by the recorder filter,
   raw states are skipped and only long-term statistics are replaced.
 - A target energy sensor (Wh, kWh, or MWh). Utility meters are recognized
@@ -79,17 +80,27 @@ points alone.
 
 ## Installation
 
-### HACS
+### Marketplace (Home Assistant 2026.11 or newer)
 
-[![Install with HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=nicola-spreafico&repository=home-assistant-solaredge-history-downloader&category=integration)
+[![Open in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=nicola-spreafico&repository=home-assistant-solaredge-history-downloader&category=integration)
+
+The Marketplace is built into Home Assistant and replaces HACS. Use the button
+above, or:
+
+1. Open **Settings > Marketplace** and select **Add from link**.
+2. Enter `nicola-spreafico/home-assistant-solaredge-history-downloader` and
+   select **Add**. Connect your GitHub account if the Marketplace asks for it.
+3. Open **SolarEdge History Downloader** in the list and select **Install**.
+4. Restart Home Assistant if a repair asks for it.
+
+### HACS (Home Assistant 2026.10 or older)
 
 Use [Install SolarEdge History Downloader with HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=nicola-spreafico&repository=home-assistant-solaredge-history-downloader&category=integration), or:
 
 1. Open HACS.
-2. Add this repository as a custom repository.
-3. Select **Integration** as the repository category.
-4. Install **SolarEdge History Downloader**.
-5. Restart Home Assistant.
+2. Add this repository as a custom repository, with the **Integration** type.
+3. Install **SolarEdge History Downloader**.
+4. Restart Home Assistant.
 
 ### Manual installation
 
@@ -126,6 +137,13 @@ integration uses the V2 API, where the site owner authorizes an application.
 7. Copy the full address of that page, paste it into the Home Assistant dialog,
    and submit it right away. The code in the address works only once; do not share
    it.
+
+If SolarEdge shows *Configuration Error 400.2* instead of the sign-in page, it does
+not recognize the client ID. Either the ID was mistyped, or the application was
+deleted and created again: the new one has a different client ID and secret. In
+**Settings > Devices & services**, open the three-dot menu, select **Application
+credentials**, and delete the old entry. Then add the integration again with the
+current values.
 
 The site is read from the address. One authorization covers one site: add the
 integration again for each other site.
